@@ -214,18 +214,54 @@ async function login(){
  }
 }
 
-function logout(){
- sessionToken = "";
 
- sessionStorage.removeItem("tom_session_token");
- sessionStorage.removeItem("tom_username");
- sessionStorage.removeItem("tom_expires_at");
+function clearLocalSession(){
+  sessionToken = "";
 
- document.getElementById("chat").innerHTML = "";
- document.getElementById("password").value = "";
+  sessionStorage.removeItem("tom_session_token");
+  sessionStorage.removeItem("tom_username");
+  sessionStorage.removeItem("tom_expires_at");
 
- showLogin();
+  document.getElementById("chat").innerHTML = "";
+  document.getElementById("password").value = "";
+
+  showLogin();
 }
+
+async function logout(){
+  const token = sessionToken;
+
+  let serverLogoutOK = false;
+
+  if (token) {
+    try {
+      const response = await fetch(
+        API_URL + "/auth/logout",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + token
+          }
+        }
+      );
+
+      const data = await response.json();
+      serverLogoutOK = response.ok && data.ok === true;
+
+    } catch (error) {
+      console.error("LOGOUT ERROR:", error);
+    }
+  }
+
+  clearLocalSession();
+
+  const errorBox = document.getElementById("loginError");
+
+  errorBox.textContent = token && !serverLogoutOK
+    ? "ออกจากระบบในเครื่องแล้ว แต่ยังยืนยันการยกเลิก Session บน Server ไม่ได้"
+    : "";
+}
+
 
 function addMessage(text,type){
  const chat = document.getElementById("chat");
@@ -278,9 +314,9 @@ async function sendMessage(){
   const data = await response.json();
 
   if(response.status === 401){
-   logout();
-   throw new Error("Token หมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่");
-  }
+  await logout();
+  throw new Error("Token หมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่");
+}
 
   if(!response.ok || data.ok === false){
    throw new Error(data.error || "ระบบ AI ขัดข้อง");
@@ -348,29 +384,61 @@ function stopSpeak(){
  speechSynthesis.cancel();
 }
 
-// ตรวจสอบ Login ที่บันทึกไว้ในแท็บปัจจุบัน
-(function(){
- const token =
-  sessionStorage.getItem("tom_session_token");
 
- const username =
-  sessionStorage.getItem("tom_username");
+async function restoreSession(){
+  const token =
+    sessionStorage.getItem("tom_session_token");
 
- const expiresAt =
-  Number(sessionStorage.getItem("tom_expires_at") || 0);
+  if (!token) {
+    clearLocalSession();
+    return;
+  }
 
- const now = Math.floor(Date.now()/1000);
+  try {
+    const response = await fetch(
+      API_URL + "/auth/verify",
+      {
+        method: "GET",
+        headers: {
+          "Authorization": "Bearer " + token
+        }
+      }
+    );
 
- if(token && username && expiresAt > now){
-  sessionToken = token;
-  showChat(username);
- }else{
-  sessionStorage.removeItem("tom_session_token");
-  sessionStorage.removeItem("tom_username");
-  sessionStorage.removeItem("tom_expires_at");
-  showLogin();
- }
-})();
+    const data = await response.json();
+
+    if (!response.ok || !data.ok || !data.user) {
+      clearLocalSession();
+      document.getElementById("loginError").textContent =
+        "Session หมดอายุหรือถูกยกเลิก กรุณาเข้าสู่ระบบใหม่";
+      return;
+    }
+
+    sessionToken = token;
+
+    sessionStorage.setItem(
+      "tom_username",
+      data.user.username
+    );
+
+    sessionStorage.setItem(
+      "tom_expires_at",
+      String(data.expiresAt)
+    );
+
+    showChat(data.user.username);
+
+  } catch (error) {
+    sessionToken = token;
+    showLogin();
+
+    document.getElementById("loginError").textContent =
+      "ตรวจสอบ Session ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง";
+  }
+}
+
+restoreSession();
+
 </script>
 
 </body>
